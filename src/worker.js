@@ -2,8 +2,10 @@
 //
 // Static files in ./public are served by Cloudflare's asset handler. Requests to /api/* run this Worker.
 // Entered draws live in a SQLite-backed Durable Object (one instance named "main"), so there is no
-// separate database to create. draws.json stays as the history up to Oct 17, 2026; the page merges
+// separate database to create. draws.json holds the history up to Dec 26, 2026; the page merges
 // the entered draws on top of it (an entered draw replaces a draws.json draw on the same date).
+//
+// Each drawing has six main numbers (n1..n6) and, when known, six Double Play numbers (d1..d6).
 //
 // Writes need the entry PIN, stored as the Worker secret ENTRY_PIN (never in this repo).
 // Five wrong PINs in a row lock entry for 15 minutes.
@@ -30,13 +32,26 @@ export function checkDraw(body) {
   if (wd !== 3 && wd !== 6) return { error: 'Lotto 47 is drawn on Wednesdays and Saturdays. That date is neither.' };
   if (date > todayMI()) return { error: 'That drawing has not happened yet.' };
   if (date < '2025-01-01') return { error: 'The board starts in January 2025.' };
-  const raw = Array.isArray(body?.numbers) ? body.numbers : [];
-  if (raw.length !== 6) return { error: 'Please fill in all six numbers.' };
+  const main = checkSix(body?.numbers, '');
+  if (main.error) return main;
+  const draw = { date };
+  main.nums.forEach((x, i) => { draw['n' + (i + 1)] = x; });
+  // Double Play is optional: leave it out and any Double Play numbers already saved for the date stay.
+  if (body?.double != null) {
+    const dbl = checkSix(body.double, 'Double Play: ');
+    if (dbl.error) return dbl;
+    dbl.nums.forEach((x, i) => { draw['d' + (i + 1)] = x; });
+  }
+  return { draw };
+}
+
+function checkSix(given, label) {
+  const raw = Array.isArray(given) ? given : [];
+  if (raw.length !== 6) return { error: label + 'Please fill in all six numbers.' };
   const nums = raw.map((x) => Number(x));
-  if (nums.some((x) => !Number.isInteger(x) || x < 1 || x > 47)) return { error: 'Each number must be from 1 to 47.' };
-  if (new Set(nums).size !== 6) return { error: 'The same number is in there twice. Each of the six is different.' };
-  nums.sort((a, b) => a - b);
-  return { draw: { date, n1: nums[0], n2: nums[1], n3: nums[2], n4: nums[3], n5: nums[4], n6: nums[5] } };
+  if (nums.some((x) => !Number.isInteger(x) || x < 1 || x > 47)) return { error: label + 'Each number must be from 1 to 47.' };
+  if (new Set(nums).size !== 6) return { error: label + 'The same number is in there twice. Each of the six is different.' };
+  return { nums: nums.sort((a, b) => a - b) };
 }
 
 export class DrawStore extends DurableObject {
@@ -46,12 +61,16 @@ export class DrawStore extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS draws (
       date TEXT PRIMARY KEY, n1 INTEGER NOT NULL, n2 INTEGER NOT NULL, n3 INTEGER NOT NULL,
       n4 INTEGER NOT NULL, n5 INTEGER NOT NULL, n6 INTEGER NOT NULL, entered_at TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS double_draws (
+      date TEXT PRIMARY KEY, d1 INTEGER NOT NULL, d2 INTEGER NOT NULL, d3 INTEGER NOT NULL,
+      d4 INTEGER NOT NULL, d5 INTEGER NOT NULL, d6 INTEGER NOT NULL)`);
     this.sql.exec('CREATE TABLE IF NOT EXISTS pin_guard (id INTEGER PRIMARY KEY CHECK (id = 1), fails INTEGER NOT NULL, locked_until INTEGER NOT NULL)');
     this.sql.exec('INSERT OR IGNORE INTO pin_guard (id, fails, locked_until) VALUES (1, 0, 0)');
   }
 
   list() {
-    return this.sql.exec('SELECT date, n1, n2, n3, n4, n5, n6, entered_at FROM draws ORDER BY date').toArray();
+    return this.sql.exec(`SELECT draws.date AS date, n1, n2, n3, n4, n5, n6, d1, d2, d3, d4, d5, d6, entered_at
+      FROM draws LEFT JOIN double_draws ON double_draws.date = draws.date ORDER BY draws.date`).toArray();
   }
 
   // Returns { ok: true } or { ok: false, locked: bool, minutes?: n }
@@ -80,12 +99,19 @@ export class DrawStore extends DurableObject {
     this.sql.exec(`INSERT INTO draws (date, n1, n2, n3, n4, n5, n6, entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(date) DO UPDATE SET n1 = excluded.n1, n2 = excluded.n2, n3 = excluded.n3, n4 = excluded.n4,
       n5 = excluded.n5, n6 = excluded.n6, entered_at = excluded.entered_at`, d.date, d.n1, d.n2, d.n3, d.n4, d.n5, d.n6, at);
+    if (d.d1 != null) {
+      this.sql.exec('INSERT OR REPLACE INTO double_draws (date, d1, d2, d3, d4, d5, d6) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        d.date, d.d1, d.d2, d.d3, d.d4, d.d5, d.d6);
+    }
     return { ...d, entered_at: at };
   }
 
   remove(date) {
     const had = this.sql.exec('SELECT COUNT(*) AS c FROM draws WHERE date = ?', date).one().c > 0;
-    if (had) this.sql.exec('DELETE FROM draws WHERE date = ?', date);
+    if (had) {
+      this.sql.exec('DELETE FROM draws WHERE date = ?', date);
+      this.sql.exec('DELETE FROM double_draws WHERE date = ?', date);
+    }
     return had;
   }
 }

@@ -83,7 +83,9 @@ window.dash = (() => {
       .then((j) => ({ ok: true, draws: j.draws || [], ready: !!j.entry_ready }), (e) => { console.warn('Entered draws not loaded', e); return { ok: false, draws: [], ready: false }; }),
   ]).then(([base, api]) => {
     const merged = new Map(base.map((d) => [key(d), { ...d, date: key(d) }]));
-    api.draws.forEach((d) => merged.set(d.date, { date: d.date, n1: d.n1, n2: d.n2, n3: d.n3, n4: d.n4, n5: d.n5, n6: d.n6, entered: true }));
+    // An entry without Double Play numbers keeps the ones already in draws.json for that date
+    const six = (d, k) => (d && d[k + 1] != null ? Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [k + i, d[k + i]])) : null);
+    api.draws.forEach((d) => merged.set(d.date, { date: d.date, ...six(d, 'n'), ...(six(d, 'd') || six(merged.get(d.date), 'd')), entered: true }));
     draws = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
     const baseMap = new Map(base.map((d) => [key(d), d]));
     entry = { status: api.ok ? 'ok' : 'error', rows: api.draws, ready: api.ready, base: baseMap, baseLast: [...baseMap.keys()].sort().pop() || null };
@@ -236,6 +238,14 @@ window.dash = (() => {
 .jl-hits .mine { background: color-mix(in srgb, var(--color-fg) 9%, var(--color-panel)); }
 .jl-hits thead th.mine { color: var(--color-fg); font-weight: 700; }
 .jl-hits td i { display: inline-block; width: .8rem; height: .8rem; border-radius: 50%; background: var(--hot); vertical-align: middle; }
+.jl-kind { display: inline-block; margin-left: .35rem; padding: 1px .6rem; border-radius: 999px; border: 1px solid var(--color-border-line); font-size: var(--cds-font-size-caption); font-weight: 500; color: var(--color-fg-muted); white-space: nowrap; }
+.jl-kind.double { color: var(--color-fg); background: color-mix(in srgb, var(--cds-chart-2) 16%, var(--color-panel)); border-color: color-mix(in srgb, var(--cds-chart-2) 45%, var(--color-border-line)); }
+.jl-kindpick { border-radius: var(--cds-radius); }
+.jl-kindpick button { font-size: var(--cds-font-size-body); min-height: 2.75rem; border-radius: calc(var(--cds-radius) - 2px); }
+.jl-six.double span { background: color-mix(in srgb, var(--cds-chart-2) 18%, var(--color-panel)); }
+.jl-table th button { font: inherit; color: inherit; background: none; border: 0; padding: .35rem 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.jl-table th[aria-sort] button { color: var(--color-fg); font-weight: 700; }
+#split-table tr.mine td:first-child { font-weight: 700; box-shadow: inset 4px 0 0 var(--color-fg); }
 @media (max-width: 560px) { .jl-matchbar { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: no-preference) {
   .jl-ball.in { animation: jl-pop var(--cds-dur-slow) var(--cds-ease-out) both; }
@@ -255,6 +265,9 @@ window.dash = (() => {
       <span class="jl-sub2 dash-skeleton" id="t-last-date">—</span>
       <div class="jl-six" id="t-last-balls"></div>
       <span class="jl-sub" id="t-last-mine"></span>
+      <span class="jl-label" id="t-dbl-label" style="margin-top:.5rem">Double Play</span>
+      <div class="jl-six double" id="t-dbl-balls"></div>
+      <span class="jl-sub" id="t-dbl-mine"></span>
     </div>
     <div class="jl-tile">
       <span class="jl-label">Next drawing</span>
@@ -275,7 +288,7 @@ window.dash = (() => {
     <form class="jl-form" id="e-form" novalidate hidden>
       <label class="lbl" for="e-date">Drawing date<input type="date" id="e-date" required></label>
       <fieldset>
-        <legend>The six numbers drawn, in any order</legend>
+        <legend>First drawing: the six numbers, in any order</legend>
         <p class="jl-note" style="margin-bottom:6px">After a one-digit number like 3, press the space bar to go to the next ball. Two-digit numbers move on by themselves.</p>
         <div class="jl-nums" id="e-nums">
           <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Number 1">
@@ -284,6 +297,17 @@ window.dash = (() => {
           <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Number 4">
           <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Number 5">
           <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Number 6">
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Double Play: its six numbers (you can leave these empty and add them later)</legend>
+        <div class="jl-nums" id="e-dnums">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 1">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 2">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 3">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 4">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 5">
+          <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" aria-label="Double Play number 6">
         </div>
       </fieldset>
       <div class="jl-row" id="e-pin-row">
@@ -302,6 +326,11 @@ window.dash = (() => {
 
   <section class="jl-card" id="range">
     <h2>Which drawings to count</h2>
+    <div class="jl-seg jl-kindpick" role="group" aria-label="First drawing or Double Play" id="kinds">
+      <button type="button" data-kind="first" aria-pressed="true">First drawing</button>
+      <button type="button" data-kind="double" aria-pressed="false">Double Play</button>
+    </div>
+    <p class="jl-note">Double Play is the second set of six numbers drawn the same night. Sections marked with a label show whichever one you pick here.</p>
     <p class="jl-note">Everything from here down counts only the drawings between these dates, except the 12-drawing chart and the "longest since" list, which always use the newest drawings.</p>
     <div class="jl-range-ctl">
       <div class="jl-seg" role="group" aria-label="Quick date ranges" id="presets">
@@ -317,7 +346,7 @@ window.dash = (() => {
   </section>
 
   <section class="jl-card" id="mine">
-    <h2>Your numbers</h2>
+    <h2>Your numbers <span class="jl-kind"></span></h2>
     <form class="jl-form" id="m-form" novalidate>
       <p class="jl-note">Type the six numbers you play and press Save. They are kept on this computer and marked with a ring everywhere on the board.</p>
       <div class="jl-nums" id="m-nums">
@@ -347,37 +376,54 @@ window.dash = (() => {
 
   <div class="jl-grid2" id="r-sixes">
     <section class="jl-card">
-      <h2>Hot six</h2>
+      <h2>Hot six <span class="jl-kind"></span></h2>
       <div class="jl-six" id="r-hot"></div>
       <p class="jl-note">Drawn most often in these dates; times drawn under each ball. Ties go to the number drawn most recently.</p>
     </section>
     <section class="jl-card">
-      <h2>Cold six</h2>
+      <h2>Cold six <span class="jl-kind"></span></h2>
       <div class="jl-six cold" id="r-cold"></div>
       <p class="jl-note">Drawn least often in these dates. Ties go to the number that has waited longest.</p>
     </section>
   </div>
 
   <section class="jl-card" id="board">
-    <h2>How often each number came up</h2>
+    <h2>How often each number came up <span class="jl-kind"></span></h2>
     <p class="jl-note">Each ball shows the number and how many times it was drawn. Warmer balls came up more than an even share for these dates; dashed, cooler balls came up less.</p>
     <div class="jl-balls" id="balls"></div>
     <div class="jl-legend" id="balls-legend"></div>
   </section>
 
+  <section class="jl-card" id="split">
+    <h2>First drawing and Double Play side by side</h2>
+    <p class="jl-note">How many times each number came up in each drawing, for the dates you picked. Press a heading to sort by it.</p>
+    <div class="jl-tablebox">
+      <table class="jl-table" id="split-table">
+        <thead><tr>
+          <th data-sort="number"><button type="button">Number</button></th>
+          <th class="num" data-sort="first"><button type="button">First drawing</button></th>
+          <th class="num" data-sort="double"><button type="button">Double Play</button></th>
+          <th class="num" data-sort="both"><button type="button">Both added up</button></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="jl-note" id="split-note"></p>
+  </section>
+
   <section class="jl-card" id="recent">
-    <h2>The last 12 drawings at a glance</h2>
+    <h2>The last 12 drawings at a glance <span class="jl-kind"></span></h2>
     <p class="jl-note">One row per drawing, newest at the top; a dot means that number was drawn. Read down a column to see a number's streaks and gaps.</p>
     <div class="jl-gridbox"><table class="jl-hits" id="hits"></table></div>
   </section>
 
   <div class="jl-grid2">
     <section class="jl-card" id="pairs">
-      <h2>Numbers drawn together most</h2>
+      <h2>Numbers drawn together most <span class="jl-kind"></span></h2>
       <ul class="jl-pairs" id="r-pairs"></ul>
     </section>
     <section class="jl-card" id="shape">
-      <h2>What the drawings look like</h2>
+      <h2>What the drawings look like <span class="jl-kind"></span></h2>
       <div class="jl-shape">
         <div><span class="jl-label">Average total of the six</span><span class="jl-big" id="r-sum">—</span><span class="jl-sub">A random drawing averages 144.</span></div>
         <div><span class="jl-label">Most common odd / even</span><span class="jl-big" id="r-odd">—</span><span class="jl-sub" id="r-odd-sub"></span></div>
@@ -387,7 +433,7 @@ window.dash = (() => {
   </div>
 
   <section class="jl-card" id="gaps">
-    <h2>Longest since last drawn</h2>
+    <h2>Longest since last drawn <span class="jl-kind"></span></h2>
     <p class="jl-note">How many drawings in a row each number has missed, counting back from the newest drawing. A long wait does not make a number more likely next time, but it is fun to watch.</p>
     <div class="jl-tablebox" style="max-height: 20rem">
       <table class="jl-table" id="gap-table">
@@ -403,7 +449,7 @@ window.dash = (() => {
     <input class="jl-search" id="search" type="search" placeholder="Find a date or number" aria-label="Find a date or number">
     <div class="jl-tablebox">
       <table class="jl-table" id="draw-table">
-        <thead><tr><th>Date</th><th>Numbers drawn</th><th class="num" id="draw-mine-h" hidden>Yours matched</th></tr></thead>
+        <thead><tr><th>Date</th><th>First drawing</th><th class="num" data-mine hidden>Yours matched</th><th>Double Play</th><th class="num" data-mine hidden>Yours matched</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -414,7 +460,8 @@ window.dash = (() => {
     <ul>
       <li id="coverage"></li>
       <li>March 1, 2026 is when Jerry's results dropped off and the drawing machine is believed to have changed, so the board counts from there unless you pick other dates.</li>
-      <li>Results up to November 4, 2026 were gathered from public results sites (Lottery Post, Lottery USA, Lottery Extreme, LottoNumbers, lottery.net) and checked against each other. Later drawings are typed in with the box at the top. The Michigan Lottery's own results are the official record.</li>
+      <li>Results up to December 26, 2026 were gathered from public results sites. The first-drawing numbers were checked on at least two of them; the Double Play numbers come from lottery.net, with some checked on other sites. Later drawings are typed in with the box at the top. The Michigan Lottery's own results are the official record.</li>
+      <li>Double Play is a separate drawing of six numbers from the same 47, held after the main one. It costs extra to play and has its own prizes, so its numbers are counted apart from the first drawing.</li>
       <li>Every number has the same chance in each drawing. These counts show what has happened, not what will happen: over time, any six numbers match about 0.77 a drawing, and the jackpot needs all six of 47, about 1 in 10.7 million.</li>
     </ul>
   </section>
@@ -493,9 +540,13 @@ window.jlCheckSix = (raw) => {
   const allDraws = () => {
     const D = dash.data('draws');
     if (D.status !== 'ok') return null;
-    return D.data.map((d) => ({ date: String(d.date).slice(0, 10), n: [d.n1, d.n2, d.n3, d.n4, d.n5, d.n6].map(Number).sort((a, b) => a - b) }))
+    return D.data.map((d) => ({ date: String(d.date).slice(0, 10), n: [d.n1, d.n2, d.n3, d.n4, d.n5, d.n6].map(Number).sort((a, b) => a - b),
+      d: d.d1 == null ? null : [d.d1, d.d2, d.d3, d.d4, d.d5, d.d6].map(Number).sort((a, b) => a - b) }))
       .sort((a, b) => a.date.localeCompare(b.date));
   };
+  // Which drawing the counts use: 'first' (main numbers) or 'double' (Double Play)
+  let kind = 'first';
+  const pickKind = (all) => (kind === 'double' ? all.filter((r) => r.d).map((r) => ({ date: r.date, n: r.d })) : all);
   const getRange = () => { const p = dash.params(); return { from: p.from || null, to: p.to || null }; };
   const setRange = (r) => dash.setParams(r);
   const presetRange = (name, all) => {
@@ -510,6 +561,9 @@ window.jlCheckSix = (raw) => {
   document.querySelectorAll('#presets button').forEach((b) => b.addEventListener('click', () => {
     const all = allDraws(); if (all && all.length) setRange(presetRange(b.dataset.preset, all));
   }));
+  document.querySelectorAll('#kinds button').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.kind; drawAll(); }));
+  let splitSort = 'number';
+  document.querySelectorAll('#split-table th').forEach((th) => th.firstElementChild.addEventListener('click', () => { splitSort = th.dataset.sort; const all = allDraws(); if (all) drawSplit(inRange(all)); }));
   ['#r-from', '#r-to'].forEach((sel) => {
     const e = q(sel);
     e.addEventListener('change', () => { if (e.value && !e.validity.valid) return; setRange(sel === '#r-from' ? { from: e.value || null } : { to: e.value || null }); });
@@ -546,6 +600,9 @@ window.jlCheckSix = (raw) => {
     q('#t-last-balls').replaceChildren(...last.n.map((n) => ball(n)));
     const hit = last.n.filter(isMine);
     q('#t-last-mine').textContent = mine.length ? (hit.length ? 'You matched ' + hit.length + ': ' + hit.join(', ') + '.' : 'None of your numbers this time.') : '';
+    const dbl = last.d || [], dhit = dbl.filter(isMine);
+    q('#t-dbl-balls').replaceChildren(...dbl.map((n) => ball(n)));
+    q('#t-dbl-mine').textContent = !last.d ? 'Not added yet for this drawing.' : mine.length ? (dhit.length ? 'You matched ' + dhit.length + ': ' + dhit.join(', ') + '.' : 'None of your numbers this time.') : '';
     // Next Wednesday or Saturday; tonight's counts until 8 pm
     const now = new Date(), t = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
     let d = new Date(t);
@@ -570,7 +627,7 @@ window.jlCheckSix = (raw) => {
     const s = q('#r-summary'); s.replaceChildren(); s.classList.remove('dash-skeleton');
     const add = (txt, bold) => s.appendChild(bold ? el('b', '', txt) : document.createTextNode(txt));
     if (!rows.length) { add('No drawings fall between those dates. Pick a wider range.'); return; }
-    add('Counting '); add(d3.format(',')(rows.length) + ' drawings', true);
+    add('Counting '); add(d3.format(',')(rows.length) + (kind === 'double' ? ' Double Play drawings' : ' first drawings'), true);
     add(' from ' + fmtDate(rows[0].date) + ' to ' + fmtDate(rows[rows.length - 1].date) + '. An even share would be about ' + d3.format('.1f')(rows.length * 6 / 47) + ' times for each number.');
     if (rows.length < 60) add(' With this few drawings, numbers drift a few above or below that by pure chance, so treat small differences as noise.');
     const have = new Set(rows.map((r) => r.date)); let missing = 0;
@@ -622,6 +679,20 @@ window.jlCheckSix = (raw) => {
     const cold = [...nums].sort((a, b) => a.count - b.count || String(a.last || '').localeCompare(String(b.last || '')) || a.number - b.number).slice(0, 6);
     q('#r-hot').replaceChildren(...hot.map((r) => ball(r.number, r.count + '×')));
     q('#r-cold').replaceChildren(...cold.map((r) => ball(r.number, r.count + '×')));
+  }
+
+  function drawSplit(rows) {
+    const a = counts(rows), b = counts(rows.filter((r) => r.d).map((r) => ({ date: r.date, n: r.d })));
+    const list = a.map((r, i) => ({ number: r.number, first: r.count, double: b[i].count, both: r.count + b[i].count }));
+    if (splitSort !== 'number') list.sort((x, y) => y[splitSort] - x[splitSort] || x.number - y.number);
+    document.querySelectorAll('#split-table th').forEach((th) => { if (th.dataset.sort === splitSort) th.setAttribute('aria-sort', splitSort === 'number' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
+    q('#split-table tbody').replaceChildren(...list.map((r) => {
+      const tr = el('tr', isMine(r.number) ? 'mine' : '');
+      tr.append(el('td', '', String(r.number)), el('td', 'num', String(r.first)), el('td', 'num', String(r.double)), el('td', 'num', String(r.both)));
+      return tr;
+    }));
+    const dn = rows.filter((r) => r.d).length;
+    q('#split-note').textContent = 'From ' + rows.length + ' first drawings and ' + dn + ' Double Play drawings. An even share is about ' + d3.format('.1f')(rows.length * 6 / 47) + ' and ' + d3.format('.1f')(dn * 6 / 47) + ' times each.' + (mine.length ? ' Your numbers have a bar beside them.' : '');
   }
 
   let firstBalls = true;
@@ -700,14 +771,16 @@ window.jlCheckSix = (raw) => {
 
   function drawTable(rows) {
     const term = q('#search').value.trim().toLowerCase();
-    q('#draw-mine-h').hidden = !mine.length;
-    const list = [...rows].reverse().filter((r) => !term || r.n.map(String).includes(term) || (r.date + ' ' + fmtDate(r.date)).toLowerCase().includes(term));
+    document.querySelectorAll('#draw-table [data-mine]').forEach((h) => { h.hidden = !mine.length; });
+    const list = [...rows].reverse().filter((r) => !term || r.n.concat(r.d || []).map(String).includes(term) || (r.date + ' ' + fmtDate(r.date)).toLowerCase().includes(term));
     q('#draw-table tbody').replaceChildren(...list.map((r) => {
-      const tr = el('tr'), nums = el('td', 'jl-drawn'), wrap = el('div');
-      r.n.forEach((n) => wrap.appendChild(el('span', isMine(n) ? 'mine' : '', String(n))));
-      nums.appendChild(wrap);
-      tr.append(el('td', '', fmtDate(r.date)), nums);
-      if (mine.length) { const h = r.n.filter(isMine).length; tr.appendChild(el('td', 'num' + (h >= 2 ? ' up' : ''), String(h))); }
+      const tr = el('tr'); tr.appendChild(el('td', '', fmtDate(r.date)));
+      [r.n, r.d].forEach((six) => {
+        const nums = el('td', 'jl-drawn'), wrap = el('div');
+        if (six) six.forEach((n) => wrap.appendChild(el('span', isMine(n) ? 'mine' : '', String(n)))); else wrap.textContent = 'not added';
+        nums.appendChild(wrap); tr.appendChild(nums);
+        if (mine.length) { const h = six ? six.filter(isMine).length : null; tr.appendChild(el('td', 'num' + (h >= 2 ? ' up' : ''), h == null ? '' : String(h))); }
+      });
       return tr;
     }));
   }
@@ -721,15 +794,18 @@ window.jlCheckSix = (raw) => {
   }
 
   function drawAll() {
-    const all = allDraws();
+    const loaded = allDraws(), all = loaded && pickKind(loaded);
     if (!all) {
       if (dash.data('draws').status === 'error') ['#t-last-date', '#t-next', '#t-since', '#r-summary'].forEach((s) => setText(s, 'Could not load the drawings. Try reloading the page.'));
       return;
     }
     if (!all.length) return;
+    const raw = allDraws(), rawRows = inRange(raw);
+    document.querySelectorAll('#kinds button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
+    document.querySelectorAll('.jl-kind').forEach((t) => { t.textContent = kind === 'double' ? 'Double Play' : 'First drawing'; t.classList.toggle('double', kind === 'double'); });
     const rows = inRange(all), nums = counts(rows);
-    drawTop(all); drawRangeCtl(all, rows); drawMine(all, rows, nums); drawHotCold(nums); drawBalls(rows, nums);
-    drawHits(all); drawPairsShape(rows); drawGaps(all); drawTable(rows); drawAbout(all);
+    drawTop(raw); drawSplit(rawRows); drawRangeCtl(all, rows); drawMine(all, rows, nums); drawHotCold(nums); drawBalls(rows, nums);
+    drawHits(all); drawPairsShape(rows); drawGaps(all); drawTable(rawRows); drawAbout(raw);
   }
   dash.onData(drawAll);
 })();
@@ -741,7 +817,7 @@ window.jlCheckSix = (raw) => {
 (() => {
   const q = (s) => document.querySelector(s);
   const form = q('#e-form'), status = q('#e-status'), chips = q('#e-missing'), msg = q('#e-msg');
-  const dateEl = q('#e-date'), boxes = [...document.querySelectorAll('#e-nums input')];
+  const dateEl = q('#e-date'), boxes = [...document.querySelectorAll('#e-nums input')], dBoxes = [...document.querySelectorAll('#e-dnums input')];
   const pinEl = q('#e-pin'), pinRow = q('#e-pin-row'), pinSaved = q('#e-pin-saved'), remember = q('#e-remember');
   const saveBtn = q('#e-save'), entered = q('#e-entered'), enteredSum = q('#e-entered-sum'), list = q('#e-list');
   const PIN_KEY = 'jl-entry-pin';
@@ -753,12 +829,14 @@ window.jlCheckSix = (raw) => {
   let pin = keep.get(), pinStored = !!pin;
   let autoDate = true;        // the date box follows the next drawing to add until Jerry picks a date himself
   let pendingReplace = null;  // "date|numbers" Jerry was warned would replace a drawing already on the board
+  let filled = false;         // the boxes were filled in from a drawing already on the board
   let busy = false;
 
   const iso = (d) => d.toISOString().slice(0, 10);
   const today = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
   const fmt = (s, year) => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) });
   const nums6 = (d) => [d.n1, d.n2, d.n3, d.n4, d.n5, d.n6].map(Number).sort((a, b) => a - b);
+  const dbl6 = (d) => (d && d.d1 != null ? [d.d1, d.d2, d.d3, d.d4, d.d5, d.d6].map(Number).sort((a, b) => a - b) : null);
   const say = (text, kind) => { msg.textContent = text; msg.className = 'jl-msg' + (kind ? ' ' + kind : ''); };
   const onBoard = (date) => { const D = dash.data('draws'); return D.status === 'ok' ? D.data.find((d) => d.date === date) : null; };
 
@@ -815,7 +893,7 @@ window.jlCheckSix = (raw) => {
       const li = document.createElement('li');
       const left = document.createElement('span');
       const d = document.createElement('span'); d.className = 'd'; d.textContent = fmt(r.date, true) + '  ';
-      left.append(d, document.createTextNode(nums6(r).join('  ')));
+      left.append(d, document.createTextNode(nums6(r).join('  ') + (dbl6(r) ? '  ·  Double Play ' + dbl6(r).join('  ') : '')));
       const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'rm'; rm.dataset.date = r.date; rm.textContent = 'Remove';
       li.append(left, rm);
       return li;
@@ -826,12 +904,20 @@ window.jlCheckSix = (raw) => {
     dateEl.value = s; autoDate = false; pendingReplace = null;
     chips.querySelectorAll('button').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.date === s)));
     const ex = s && onBoard(s);
-    say(ex ? fmt(s, true) + ' is already on the board as ' + nums6(ex).join(' ') + '. Saving will replace it.' : '', ex ? 'ask' : '');
+    // A drawing already on the board fills the boxes, so Jerry can add its Double Play numbers or fix a mistake
+    const all = [...boxes, ...dBoxes];
+    if (filled || (ex && all.every((bx) => !bx.value))) {
+      const vals = ex ? [...nums6(ex), ...(dbl6(ex) || new Array(6).fill(''))] : new Array(12).fill('');
+      all.forEach((bx, i) => { bx.value = vals[i]; bx.classList.remove('bad'); });
+      filled = !!ex;
+    }
+    say(!ex ? '' : fmt(s, true) + ' is already on the board' + (dbl6(ex) ? '. Change what is wrong and press Save.' : ', but without its Double Play numbers. Add them and press Save.'), ex ? 'ask' : '');
   };
   chips.addEventListener('click', (e) => { const c = e.target.closest('button'); if (!c) return; pickDate(c.dataset.date); boxes[0].focus(); });
   dateEl.addEventListener('change', () => pickDate(dateEl.value));
 
   jlWireBalls(boxes, () => { pendingReplace = null; });
+  jlWireBalls(dBoxes, () => { pendingReplace = null; });
 
   q('#e-forget').addEventListener('click', () => { pin = ''; pinStored = false; keep.clear(); pinEl.value = ''; showPin(); pinEl.focus(); });
 
@@ -841,42 +927,46 @@ window.jlCheckSix = (raw) => {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (busy) return;
-    boxes.forEach((bx) => bx.classList.remove('bad'));
+    [...boxes, ...dBoxes].forEach((bx) => bx.classList.remove('bad'));
     const date = dateEl.value;
     if (!date) { dateEl.focus(); return say('Please pick the date of the drawing.', 'err'); }
     const wd = new Date(date + 'T00:00:00Z').getUTCDay();
     if (wd !== 3 && wd !== 6) { dateEl.focus(); return say('Lotto 47 is drawn on Wednesdays and Saturdays. ' + fmt(date) + ' is neither.', 'err'); }
     if (date > iso(today())) { dateEl.focus(); return say('That drawing has not happened yet.', 'err'); }
-    const raw = boxes.map((bx) => bx.value.trim());
-    const empty = raw.findIndex((v) => !v);
-    if (empty >= 0) { boxes[empty].classList.add('bad'); boxes[empty].focus(); return say('Please fill in all six numbers.', 'err'); }
-    const nums = raw.map(Number);
-    const out = nums.findIndex((n) => n < 1 || n > 47);
-    if (out >= 0) { boxes[out].classList.add('bad'); boxes[out].focus(); return say('Each number must be from 1 to 47.', 'err'); }
-    const dupes = nums.map((n, i) => nums.indexOf(n) !== i || nums.lastIndexOf(n) !== i ? i : -1).filter((i) => i >= 0);
-    if (dupes.length) { dupes.forEach((i) => boxes[i].classList.add('bad')); boxes[dupes[0]].focus(); return say(nums[dupes[0]] + ' is in there twice. Each of the six numbers is different.', 'err'); }
-    const sorted = [...nums].sort((a, b) => a - b);
+    const check = (bxs, label) => {
+      const r = jlCheckSix(bxs.map((bx) => bx.value.trim()));
+      if (r.error) { r.bad.forEach((i) => bxs[i].classList.add('bad')); bxs[r.bad[0]].focus(); say(label + r.error, 'err'); return null; }
+      return r.nums;
+    };
+    const sorted = check(boxes, 'First drawing: ');
+    if (!sorted) return;
+    const hasDbl = dBoxes.some((bx) => bx.value.trim());
+    const dbl = hasDbl ? check(dBoxes, 'Double Play: ') : null;
+    if (hasDbl && !dbl) return;
     const pinNow = pin || pinEl.value.trim();
     if (!pinNow) { pinEl.focus(); return say('Please type the PIN.', 'err'); }
 
     const ex = onBoard(date);
     if (ex) {
-      const was = nums6(ex).join(' ');
-      if (was === sorted.join(' ')) return say(fmt(date, true) + ' is already on the board with those numbers. Nothing to change.', 'ok');
-      const k = date + '|' + sorted.join(' ');
-      if (pendingReplace !== k) { pendingReplace = k; return say(fmt(date, true) + ' is already on the board as ' + was + '. Press Save again to replace it with ' + sorted.join(' ') + '.', 'ask'); }
+      const text = (m, d) => m.join(' ') + (d ? ', Double Play ' + d.join(' ') : '');
+      const wasD = dbl6(ex), nowD = dbl || wasD, was = text(nums6(ex), wasD), now = text(sorted, nowD);
+      if (was === now) return say(fmt(date, true) + ' is already on the board with those numbers. Nothing to change.', 'ok');
+      // Only adding the missing Double Play numbers replaces nothing, so it needs no second press
+      const onlyAdds = !wasD && nums6(ex).join(' ') === sorted.join(' ');
+      const k = date + '|' + now;
+      if (!onlyAdds && pendingReplace !== k) { pendingReplace = k; return say(fmt(date, true) + ' is already on the board as ' + was + '. Press Save again to replace it with ' + now + '.', 'ask'); }
     }
 
     busy = true; saveBtn.disabled = true; say('Saving…');
     try {
-      const r = await fetch('/api/draws', { method: 'POST', headers: { 'content-type': 'application/json', 'x-entry-pin': pinNow }, body: JSON.stringify({ date, numbers: sorted }) });
+      const r = await fetch('/api/draws', { method: 'POST', headers: { 'content-type': 'application/json', 'x-entry-pin': pinNow }, body: JSON.stringify({ date, numbers: sorted, ...(dbl ? { double: dbl } : {}) }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (j.pin === 'wrong') wrongPin(); return say(j.error || 'That did not save. Please try again.', 'err'); }
       usedPin(pinNow);
       pendingReplace = null; autoDate = true;
-      boxes.forEach((bx) => { bx.value = ''; });
+      [...boxes, ...dBoxes].forEach((bx) => { bx.value = ''; }); filled = false;
       await dash.reload();
-      say('Saved ' + fmt(date, true) + ': ' + sorted.join(' ') + '. The board below is updated.', 'ok');
+      say('Saved ' + fmt(date, true) + ': ' + sorted.join(' ') + (dbl ? ', Double Play ' + dbl.join(' ') : '') + '. The board below is updated.', 'ok');
       if (dateEl.value) boxes[0].focus();
     } catch (err) {
       console.error(err);
