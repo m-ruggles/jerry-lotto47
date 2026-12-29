@@ -3,7 +3,7 @@
 A one-page Michigan Lotto 47 dashboard for Grandpa Jerry, served by Cloudflare Workers.
 
 - `public/index.html` — the page. All statistics are computed in the browser from the draws.
-- `public/draws.json` — the draw history up to Nov 4, 2026 (entered draws are merged over it): `[{date: "YYYY-MM-DD", n1..n6}]`, sorted by date, main numbers only (no Double Play). No longer updated.
+- `public/draws.json` — every draw from Jan 1, 2025 to Dec 26, 2026 (entered draws are merged over it): `[{date: "YYYY-MM-DD", n1..n6, d1..d6}]`, sorted by date. `n` is the first (main) drawing, `d` is Double Play. Not updated automatically.
 - `src/worker.js` — a small Worker for `/api/*`. Draws Jerry enters on the page are saved in a SQLite-backed Durable Object (`DrawStore`), which Cloudflare creates on the first deploy. Everything else is served from `public/`.
 - `public/robots.txt`, `public/_headers` and the API's `X-Robots-Tag` keep search engines from indexing the site.
 
@@ -19,7 +19,7 @@ API:
 |---|---|---|---|
 | GET | `/api/draws` | no | Entered draws, and whether entry is switched on |
 | POST | `/api/pin` | yes | Checks the PIN |
-| POST | `/api/draws` | yes | Adds or replaces one draw: `{date, numbers: [6 numbers]}` |
+| POST | `/api/draws` | yes | Adds or replaces one draw: `{date, numbers: [6 numbers], double: [6 numbers]}`; `double` (Double Play) is optional, and leaving it out keeps any already saved |
 | DELETE | `/api/draws/YYYY-MM-DD` | yes | Removes an entered draw |
 
 The PIN goes in the `X-Entry-PIN` header.
