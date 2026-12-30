@@ -7,10 +7,13 @@
 //
 // Each drawing has six main numbers (n1..n6) and, when known, six Double Play numbers (d1..d6).
 //
+// New drawings are also added on a schedule; see auto.js.
+//
 // Writes need the entry PIN, stored as the Worker secret ENTRY_PIN (never in this repo).
 // Five wrong PINs in a row lock entry for 15 minutes.
 
 import { DurableObject } from 'cloudflare:workers';
+import { runAuto } from './auto.js';
 
 const MAX_FAILS = 5;
 const LOCK_MS = 15 * 60 * 1000;
@@ -64,13 +67,17 @@ export class DrawStore extends DurableObject {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS double_draws (
       date TEXT PRIMARY KEY, d1 INTEGER NOT NULL, d2 INTEGER NOT NULL, d3 INTEGER NOT NULL,
       d4 INTEGER NOT NULL, d5 INTEGER NOT NULL, d6 INTEGER NOT NULL)`);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS auto_draws (date TEXT PRIMARY KEY)'); // which draws were added by the schedule
+    this.sql.exec('CREATE TABLE IF NOT EXISTS auto_status (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS double_tries (date TEXT NOT NULL, day TEXT NOT NULL PRIMARY KEY)'); // one request a day at most
     this.sql.exec('CREATE TABLE IF NOT EXISTS pin_guard (id INTEGER PRIMARY KEY CHECK (id = 1), fails INTEGER NOT NULL, locked_until INTEGER NOT NULL)');
     this.sql.exec('INSERT OR IGNORE INTO pin_guard (id, fails, locked_until) VALUES (1, 0, 0)');
   }
 
   list() {
-    return this.sql.exec(`SELECT draws.date AS date, n1, n2, n3, n4, n5, n6, d1, d2, d3, d4, d5, d6, entered_at
-      FROM draws LEFT JOIN double_draws ON double_draws.date = draws.date ORDER BY draws.date`).toArray();
+    return this.sql.exec(`SELECT draws.date AS date, n1, n2, n3, n4, n5, n6, d1, d2, d3, d4, d5, d6, entered_at,
+      auto_draws.date IS NOT NULL AS auto
+      FROM draws LEFT JOIN double_draws ON double_draws.date = draws.date LEFT JOIN auto_draws ON auto_draws.date = draws.date ORDER BY draws.date`).toArray();
   }
 
   // Returns { ok: true } or { ok: false, locked: bool, minutes?: n }
@@ -99,11 +106,52 @@ export class DrawStore extends DurableObject {
     this.sql.exec(`INSERT INTO draws (date, n1, n2, n3, n4, n5, n6, entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(date) DO UPDATE SET n1 = excluded.n1, n2 = excluded.n2, n3 = excluded.n3, n4 = excluded.n4,
       n5 = excluded.n5, n6 = excluded.n6, entered_at = excluded.entered_at`, d.date, d.n1, d.n2, d.n3, d.n4, d.n5, d.n6, at);
-    if (d.d1 != null) {
-      this.sql.exec('INSERT OR REPLACE INTO double_draws (date, d1, d2, d3, d4, d5, d6) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        d.date, d.d1, d.d2, d.d3, d.d4, d.d5, d.d6);
-    }
+    this.sql.exec('DELETE FROM auto_draws WHERE date = ?', d.date); // typed by hand now, so the schedule leaves it alone
+    if (d.d1 != null) this.saveDouble(d);
     return { ...d, entered_at: at };
+  }
+
+  saveDouble(d) {
+    this.sql.exec('INSERT OR REPLACE INTO double_draws (date, d1, d2, d3, d4, d5, d6) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      d.date, d.d1, d.d2, d.d3, d.d4, d.d5, d.d6);
+  }
+
+  // Adds a drawing from the schedule. Never touches one that was typed by hand, even if it arrived a moment ago.
+  saveAuto(d) {
+    const typed = this.sql.exec('SELECT COUNT(*) AS c FROM draws WHERE date = ? AND date NOT IN (SELECT date FROM auto_draws)', d.date).one().c > 0;
+    if (typed) return false;
+    this.save(d);
+    this.sql.exec('INSERT OR REPLACE INTO auto_draws (date) VALUES (?)', d.date);
+    return true;
+  }
+
+  // Picks the drawing to ask Double Play numbers for and records the request, or returns null if none is allowed now
+  takeTicket(dates, day, monthlyLimit, maxTries) {
+    const n = (q, ...p) => this.sql.exec(q, ...p).one().c;
+    if (n('SELECT COUNT(*) AS c FROM double_tries WHERE day = ?', day)) return null;
+    if (n('SELECT COUNT(*) AS c FROM double_tries WHERE substr(day, 1, 7) = ?', day.slice(0, 7)) >= monthlyLimit) return null;
+    const date = dates.find((d) => n('SELECT COUNT(*) AS c FROM double_tries WHERE date = ?', d) < maxTries);
+    if (!date) return null;
+    this.sql.exec('INSERT INTO double_tries (date, day) VALUES (?, ?)', date, day);
+    return date;
+  }
+
+  getStatus() {
+    const r = this.sql.exec('SELECT body FROM auto_status WHERE id = 1').toArray()[0];
+    return r ? JSON.parse(r.body) : null;
+  }
+
+  setStatus(s, at) {
+    const old = this.getStatus() || {};
+    const body = {
+      last_run: at,
+      last_ok: s.first_error ? old.last_ok || null : at,
+      first_error: s.first_error,
+      // a Double Play problem stays on show until a later request works
+      double_error: s.double_error || (s.double_checked ? null : old.double_error || null),
+      differs: s.first_error ? old.differs || [] : s.differs,
+    };
+    this.sql.exec('INSERT OR REPLACE INTO auto_status (id, body) VALUES (1, ?)', JSON.stringify(body));
   }
 
   remove(date) {
@@ -111,6 +159,7 @@ export class DrawStore extends DurableObject {
     if (had) {
       this.sql.exec('DELETE FROM draws WHERE date = ?', date);
       this.sql.exec('DELETE FROM double_draws WHERE date = ?', date);
+      this.sql.exec('DELETE FROM auto_draws WHERE date = ?', date);
     }
     return had;
   }
@@ -122,7 +171,7 @@ async function api(request, env, url) {
   const path = url.pathname.replace(/\/+$/, '');
 
   if (path === '/api/draws' && request.method === 'GET') {
-    return json({ draws: await store.list(), entry_ready: pinSet });
+    return json({ draws: await store.list(), entry_ready: pinSet, auto: { ...(await store.getStatus()), double_ready: !!env.MAGAYO_KEY } });
   }
 
   // Everything below changes data and needs the PIN
@@ -163,5 +212,10 @@ export default {
       try { return await api(request, env, url); } catch (e) { console.error(e); return json({ error: 'Something went wrong on the server. Please try again.' }, 500); }
     }
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(controller, env) {
+    const store = env.DRAWS.get(env.DRAWS.idFromName('main'));
+    console.log('auto update', JSON.stringify(await runAuto(env, store, checkDraw, new Date(controller.scheduledTime))));
   },
 };
