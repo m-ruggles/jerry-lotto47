@@ -8,10 +8,13 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
   },
+  // Looks for new drawings four times a day, in UTC: about 9 pm, 11 pm, 8 am and 3 pm in Michigan (an hour later in summer).
+  "triggers": { "crons": ["17 2,4,13,20 * * *"] },
   // Entered draws are kept in a SQLite-backed Durable Object; Cloudflare creates it on first deploy.
   "durable_objects": {
     "bindings": [{ "name": "DRAWS", "class_name": "DrawStore" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DrawStore"] }]
   // The entry PIN is the secret ENTRY_PIN, set in the Cloudflare dashboard (Settings > Variables and Secrets).
+  // MAGAYO_KEY, a second secret set the same way, turns on automatic Double Play numbers.
 }

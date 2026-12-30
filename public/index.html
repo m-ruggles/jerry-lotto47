@@ -56,6 +56,7 @@ html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); font-size: 17px; line-height: 1.45; }
 .page { max-width: 1100px; margin-inline: auto; padding-block: max(1.5rem, env(safe-area-inset-top, 0px)) 3rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .dash-skeleton { color: transparent !important; background: linear-gradient(90deg, var(--color-border-line), var(--cds-chart-grid), var(--color-border-line)); border-radius: 6px; min-height: 1em; min-width: 3ch; }
+.jl-foot a { color: inherit; }
 .jl-foot { margin-top: var(--cds-gap-xl); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
 [hidden] { display: none !important; }
 </style>
@@ -66,7 +67,7 @@ body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-fami
 window.dash = (() => {
   const calcs = [], results = {}, cbs = [];
   let status = 'loading', draws = [];
-  let entry = { status: 'loading', rows: [], ready: false, base: new Map(), baseLast: null };
+  let entry = { status: 'loading', rows: [], ready: false, auto: {}, base: new Map(), baseLast: null };
   const colors = ['var(--cds-chart-1)', 'var(--cds-chart-2)'];
   const run = () => {
     calcs.forEach((c) => {
@@ -80,7 +81,7 @@ window.dash = (() => {
     fetch('draws.json', { cache: 'no-cache' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     fetch('/api/draws', { cache: 'no-store' })
       .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then((j) => ({ ok: true, draws: j.draws || [], ready: !!j.entry_ready }), (e) => { console.warn('Entered draws not loaded', e); return { ok: false, draws: [], ready: false }; }),
+      .then((j) => ({ ok: true, draws: j.draws || [], ready: !!j.entry_ready, auto: j.auto || {} }), (e) => { console.warn('Entered draws not loaded', e); return { ok: false, draws: [], ready: false, auto: {} }; }),
   ]).then(([base, api]) => {
     const merged = new Map(base.map((d) => [key(d), { ...d, date: key(d) }]));
     // An entry without Double Play numbers keeps the ones already in draws.json for that date
@@ -88,7 +89,7 @@ window.dash = (() => {
     api.draws.forEach((d) => merged.set(d.date, { date: d.date, ...six(d, 'n'), ...(six(d, 'd') || six(merged.get(d.date), 'd')), entered: true }));
     draws = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
     const baseMap = new Map(base.map((d) => [key(d), d]));
-    entry = { status: api.ok ? 'ok' : 'error', rows: api.draws, ready: api.ready, base: baseMap, baseLast: [...baseMap.keys()].sort().pop() || null };
+    entry = { status: api.ok ? 'ok' : 'error', rows: api.draws, ready: api.ready, auto: api.auto, base: baseMap, baseLast: [...baseMap.keys()].sort().pop() || null };
     run(); status = 'ok'; fire();
   }).catch((e) => { console.error(e); status = 'error'; entry = { ...entry, status: 'error' }; fire(); });
   load();
@@ -284,6 +285,8 @@ window.dash = (() => {
   <section class="jl-card jl-entry" id="entry" aria-labelledby="entry-h">
     <h2 id="entry-h">Add a drawing</h2>
     <p class="jl-entry-status" id="e-status">Checking for drawings to add…</p>
+    <p class="jl-note" id="e-auto" hidden></p>
+    <p class="jl-msg ask" id="e-differs" hidden></p>
     <div class="jl-chips" id="e-missing" role="group" aria-label="Drawings still to add"></div>
     <form class="jl-form" id="e-form" novalidate hidden>
       <label class="lbl" for="e-date">Drawing date<input type="date" id="e-date" required></label>
@@ -460,7 +463,7 @@ window.dash = (() => {
     <ul>
       <li id="coverage"></li>
       <li>March 1, 2026 is when Jerry's results dropped off and the drawing machine is believed to have changed, so the board counts from there unless you pick other dates.</li>
-      <li>Results up to December 26, 2026 were gathered from public results sites. The first-drawing numbers were checked on at least two of them; the Double Play numbers come from lottery.net, with some checked on other sites. Later drawings are typed in with the box at the top. The Michigan Lottery's own results are the official record.</li>
+      <li>Results up to December 26, 2026 were gathered from public results sites. The first-drawing numbers were checked on at least two of them; the Double Play numbers come from lottery.net, with some checked on other sites. Later drawings are added automatically from results services, or typed in with the box at the top. To fix one that was added automatically, pick its date in that box, correct the numbers and save. The Michigan Lottery's own results are the official record.</li>
       <li>Double Play is a separate drawing of six numbers from the same 47, held after the main one. It costs extra to play and has its own prizes, so its numbers are counted apart from the first drawing.</li>
       <li>Every number has the same chance in each drawing. These counts show what has happened, not what will happen: over time, any six numbers match about 0.77 a drawing, and the jackpot needs all six of 47, about 1 in 10.7 million.</li>
     </ul>
@@ -861,6 +864,17 @@ window.jlCheckSix = (raw) => {
   function render() {
     const E = dash.entry(), D = dash.data('draws');
     if (D.status === 'loading' || E.status === 'loading') return;
+    // Automatic updates: say when they last worked, and point out typed numbers the results service disagrees with
+    const A = E.auto || {}, autoOn = !!A.last_ok && Date.now() - Date.parse(A.last_ok) < 3 * 864e5;
+    const when = (s) => new Date(s).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const autoEl = q('#e-auto'), diffEl = q('#e-differs');
+    autoEl.hidden = !A.last_run;
+    autoEl.textContent = autoOn
+      ? 'New drawings are added by themselves, usually by the next morning' + (A.double_ready && !A.double_error ? '. Last checked ' : A.double_ready ? ', but Double Play is not coming through right now, so type those in. Last checked ' : ', except the Double Play numbers. Last checked ') + when(A.last_ok) + '.'
+      : 'The automatic updates are not working right now, so please type new drawings in here.';
+    const diffs = E.status === 'ok' ? A.differs || [] : [];
+    diffEl.hidden = !diffs.length;
+    diffEl.textContent = diffs.map((x) => 'Please check ' + fmt(x.date, true) + ': the board has ' + x.board.join(' ') + ', but the results service shows ' + x.service.join(' ') + '.').join(' ');
     const off = (text) => { status.textContent = text; form.hidden = true; chips.replaceChildren(); entered.hidden = true; };
     if (D.status !== 'ok' || E.status !== 'ok') return off('Adding drawings is not available right now. Try reloading the page in a minute.');
     if (!E.ready) return off('Adding drawings is not switched on yet. Mike needs to set the PIN.');
@@ -873,7 +887,7 @@ window.jlCheckSix = (raw) => {
     status.replaceChildren();
     const b = (t) => { const el = document.createElement('b'); el.textContent = t; status.appendChild(el); };
     const tx = (t) => status.appendChild(document.createTextNode(t));
-    if (miss.length) { b(miss.length === 1 ? '1 drawing' : miss.length + ' drawings'); tx(' still to add. Pick the date, type its six numbers, and press Save.'); }
+    if (miss.length) { b(miss.length === 1 ? '1 drawing' : miss.length + ' drawings'); tx(autoOn ? ' not in yet. You can wait for it, or pick the date, type the numbers and press Save.' : ' still to add. Pick the date, type its six numbers, and press Save.'); }
     else { tx('The board has every drawing through '); b(fmt(last, true)); tx('. Add the next one after it is drawn.'); }
 
     dateEl.max = iso(today());
@@ -888,14 +902,14 @@ window.jlCheckSix = (raw) => {
 
     const rows = [...E.rows].sort((x, y) => y.date.localeCompare(x.date));
     entered.hidden = !rows.length;
-    enteredSum.textContent = rows.length === 1 ? '1 drawing typed in here (to fix or remove)' : rows.length + ' drawings typed in here (to fix or remove)';
+    enteredSum.textContent = rows.length === 1 ? '1 drawing added since the original records' : rows.length + ' drawings added since the original records';
     list.replaceChildren(...rows.map((r) => {
       const li = document.createElement('li');
       const left = document.createElement('span');
       const d = document.createElement('span'); d.className = 'd'; d.textContent = fmt(r.date, true) + '  ';
       left.append(d, document.createTextNode(nums6(r).join('  ') + (dbl6(r) ? '  ·  Double Play ' + dbl6(r).join('  ') : '')));
       const rm = document.createElement('button'); rm.type = 'button'; rm.className = 'rm'; rm.dataset.date = r.date; rm.textContent = 'Remove';
-      li.append(left, rm);
+      if (r.auto) { const a = document.createElement('span'); a.className = 'd'; a.textContent = 'added automatically'; li.append(left, a); } else li.append(left, rm);
       return li;
     }));
   }
@@ -1004,7 +1018,7 @@ window.jlCheckSix = (raw) => {
 })();
 </script>
 
-<p class="jl-foot">New drawings are added with the "Add a drawing" box near the top of the page. The Michigan Lottery's own results are the official record.</p>
+<p class="jl-foot">New first drawings: <a href="https://www.drawanalytics.com/" rel="noopener">Lottery data by DrawAnalytics</a>. New Double Play numbers: <a href="https://www.magayo.com/" rel="noopener">magayo</a>. Both may contain errors. The Michigan Lottery's own results are the official record.</p>
 </main>
 </body>
 </html>
